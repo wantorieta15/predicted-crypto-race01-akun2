@@ -38,6 +38,8 @@ import math
 import os
 import statistics
 import sys
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -80,9 +82,21 @@ TARGETS = {
 def fetch_closes(pair):
     """Return hourly closes (oldest -> newest) for a Kraken pair."""
     url = KRAKEN_OHLC.format(pair=pair)
-    req = urllib.request.Request(url, headers={"User-Agent": "harbor-mean-reversion/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    payload = None
+    last_exc = None
+    for attempt in range(5):
+        req = urllib.request.Request(url, headers={"User-Agent": "harbor-mean-reversion/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(1.5 * (attempt + 1))
+    if payload is None:
+        raise RuntimeError(f"Kraken fetch failed after retries: {last_exc}")
     if payload.get("error"):
         raise RuntimeError(f"Kraken error for {pair}: {payload['error']}")
     result = payload.get("result") or {}
@@ -201,15 +215,27 @@ def api(method, path, body=None):
     if not key:
         raise RuntimeError("CT_API_KEY env var is not set")
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(
-        API_BASE + path, data=data, method=method,
-        headers={"Authorization": f"Bearer {key}",
-                 "Content-Type": "application/json",
-                 "User-Agent": "harbor-mean-reversion/1.0"},
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        raw = resp.read().decode("utf-8")
-    return json.loads(raw) if raw.strip() else {}
+    # predicted.gg occasionally drops a connection without responding;
+    # retrying is safe because every order carries a unique client_order_id
+    # and the venue answers a repeated id with the first order.
+    last_exc = None
+    for attempt in range(5):
+        req = urllib.request.Request(
+            API_BASE + path, data=data, method=method,
+            headers={"Authorization": f"Bearer {key}",
+                     "Content-Type": "application/json",
+                     "User-Agent": "harbor-mean-reversion/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:  # RemoteDisconnected, URLError, timeout
+            last_exc = exc
+            time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"api {method} {path} failed after retries: {last_exc}")
 
 
 def _first_number(obj, keys):
