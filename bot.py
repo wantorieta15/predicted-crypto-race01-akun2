@@ -67,6 +67,10 @@ ASSETS = {
     "SOL-USD": ("SOLUSD", 0.20),
 }
 
+# Catatan sizing: posisi sengaja dijaga jauh di bawah equity penuh karena
+# sinyal mean-reversion hanya unggul tipis dan sering salah timing; ukuran
+# kecil membuat ayunan harga lawan arah tidak menggerus skor, sementara
+# tambahan eksposur saat oversold tetap memberi ruang ikut pemulihan.
 # Target exposure per regime, as fraction of equity per symbol.
 TARGETS = {
     "oversold":   {"BTC-USD": 0.25, "ETH-USD": 0.12, "SOL-USD": 0.08},  # 45%
